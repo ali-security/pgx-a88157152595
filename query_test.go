@@ -22,6 +22,21 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestConnQueryDollarQuoteReplacementCharacter(test *testing.T) {
+	test.Parallel()
+	ctx := context.Background()
+	pgxtest.RunWithQueryExecModes(ctx, test, defaultConnTestRunner, nil, func(ctx context.Context, subtest testing.TB, conn *pgx.Conn) {
+		for _, tag := range []string{"�", "tag�"} {
+			var literal, argument string
+			query := "select $" + tag + "$$it's$$" + tag + "$, $1::text"
+			err := conn.QueryRow(ctx, query, "ok").Scan(&literal, &argument)
+			require.NoError(subtest, err)
+			assert.Equal(subtest, "$it's$", literal)
+			assert.Equal(subtest, "ok", argument)
+		}
+	})
+}
+
 func TestConnQueryScan(t *testing.T) {
 	t.Parallel()
 
@@ -2166,6 +2181,30 @@ func TestQueryWithQueryRewriter(t *testing.T) {
 
 		require.NoError(t, rows.Err())
 	})
+}
+
+func TestConnQuerySanitizeSQLWithDollarQuotesStrings(t *testing.T) {
+	t.Parallel()
+	skipCockroachDB(t, "CockroachDB auto commits DDL by default")
+
+	conn := mustConnectString(t, os.Getenv("PGX_TEST_DATABASE"))
+	defer closeConn(t, conn)
+
+	ctx := context.Background()
+
+	tx, err := conn.Begin(ctx)
+	require.NoError(t, err)
+	defer tx.Rollback(ctx)
+
+	_, err = tx.Exec(ctx, `create table canary(id text primary key)`)
+	require.NoError(t, err)
+
+	attackValue := `$tag$; drop table canary; --`
+	_, err = tx.Exec(ctx, `select $tag$ $1 $tag$, $1`, pgx.QueryExecModeSimpleProtocol, attackValue)
+	require.NoError(t, err)
+
+	_, err = tx.Exec(ctx, `select * from canary`)
+	require.NoError(t, err)
 }
 
 // This example uses Query without using any helpers to read the results. Normally CollectRows, ForEachRow, or another
