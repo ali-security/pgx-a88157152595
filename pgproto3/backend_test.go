@@ -101,6 +101,10 @@ func TestStartupMessage(t *testing.T) {
 				name:      "short packet length",
 				packetLen: 3,
 			},
+			{
+				name:      "negative packet length",
+				packetLen: 0xFFFFFFFF,
+			},
 		}
 		for _, tt := range tests {
 			t.Run(tt.name, func(t *testing.T) {
@@ -137,4 +141,20 @@ func TestBackendReceiveExceededMaxBodyLen(t *testing.T) {
 	assert.Nil(t, msg)
 	var invalidBodyLenErr *pgproto3.ExceededMaxBodyLenErr
 	assert.ErrorAs(t, err, &invalidBodyLenErr)
+}
+
+func TestBackendReceiveNegativeMessageLength(t *testing.T) {
+	t.Parallel()
+
+	// The message length is an Int32. A length with the high bit set is negative and must be rejected instead of being
+	// treated as a huge unsigned length.
+	server := &interruptReader{}
+	server.push([]byte{'Q', 0xFF, 0xFF, 0xFF, 0xFF})
+
+	backend := pgproto3.NewBackend(server, nil)
+
+	msg, err := backend.Receive()
+	require.Error(t, err)
+	require.Nil(t, msg)
+	require.Contains(t, err.Error(), "invalid message length")
 }

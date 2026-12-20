@@ -133,3 +133,19 @@ func TestFrontendReceiveExceededMaxBodyLen(t *testing.T) {
 	var invalidBodyLenErr *pgproto3.ExceededMaxBodyLenErr
 	assert.ErrorAs(t, err, &invalidBodyLenErr)
 }
+
+func TestFrontendReceiveNegativeMessageLength(t *testing.T) {
+	t.Parallel()
+
+	// The message length is an Int32. A length with the high bit set is negative and must be rejected instead of being
+	// treated as a huge unsigned length.
+	client := &interruptReader{}
+	client.push([]byte{'D', 0xFF, 0xFF, 0xFF, 0xFF})
+
+	frontend := pgproto3.NewFrontend(client, nil)
+
+	msg, err := frontend.Receive()
+	require.Error(t, err)
+	require.Nil(t, msg)
+	require.Contains(t, err.Error(), "invalid message length")
+}
